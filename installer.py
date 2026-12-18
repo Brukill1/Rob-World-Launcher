@@ -1,6 +1,7 @@
 """Rob World Installer — установщик лаунчера в стиле самого лаунчера."""
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -147,14 +148,12 @@ class InstallerWindow(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        # 1. Сначала — обрезка по скруглённому прямоугольнику
         path = QPainterPath()
         path.addRoundedRect(
             QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5),
             CORNER_RADIUS, CORNER_RADIUS,
         )
         painter.setClipPath(path)
-        # 1. Картинка, если есть, иначе тёмная база
         if not self._bg.isNull():
             scaled = self._bg.scaled(
                 self.width(), self.height(),
@@ -168,7 +167,6 @@ class InstallerWindow(QWidget):
             )
         else:
             painter.fillRect(self.rect(), QColor("#0d0912"))
-            # Мягкие красные свечения, чтобы чёрный не выглядел пустым
             glow1 = QRadialGradient(self.width() * 0.85, self.height() * 0.2, 420)
             glow1.setColorAt(0.0, QColor(255, 59, 78, 60))
             glow1.setColorAt(1.0, QColor(255, 59, 78, 0))
@@ -177,7 +175,6 @@ class InstallerWindow(QWidget):
             glow2.setColorAt(0.0, QColor(120, 40, 160, 50))
             glow2.setColorAt(1.0, QColor(120, 40, 160, 0))
             painter.fillRect(self.rect(), glow2)
-            # Диагональные полосы на манер неонового города
             painter.save()
             pen_path = QPainterPath()
             band = QRectF(-100, self.height() * 0.55, self.width() * 1.4, 90)
@@ -189,14 +186,7 @@ class InstallerWindow(QWidget):
                 painter.translate(0, -60 - i * 70)
                 painter.drawPath(pen_path)
             painter.restore()
-        path = QPainterPath()
-        path.addRoundedRect(
-            QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5),
-            CORNER_RADIUS, CORNER_RADIUS,
-        )
-        painter.setClipPath(path)
 
-        # 2. Затемнение слева под текст — как в лаунчере
         grad = QLinearGradient(0, 0, self.width(), 0)
         grad.setColorAt(0.0, QColor(10, 6, 14, 235))
         grad.setColorAt(0.5, QColor(10, 6, 14, 170))
@@ -224,6 +214,21 @@ class InstallerWindow(QWidget):
             self._target = Path(chosen) / "Rob World"
             self.path_label.setText(str(self._target))
 
+    def _find_built_exe(self) -> Path | None:
+        """Ищем собранный exe: сначала рядом с установщиком, потом в dist."""
+        candidates = [
+            BASE_DIR / "RobWorld.exe",
+            BASE_DIR / "dist" / "RobWorld.exe",
+        ]
+        for path in candidates:
+            if path.is_file():
+                return path
+        dist = BASE_DIR / "dist"
+        if dist.is_dir():
+            for exe in dist.glob("*.exe"):
+                return exe
+        return None
+
     def _install(self) -> None:
         self.install_btn.setEnabled(False)
         self.change_btn.setEnabled(False)
@@ -239,7 +244,7 @@ class InstallerWindow(QWidget):
         dst = self._target
         dst.mkdir(parents=True, exist_ok=True)
 
-        skip = {"__pycache__", ".venv", "venv", ".git", "build", "dist", "installer.py"}
+        skip = {"__pycache__", ".venv", "venv", ".git", "build", "installer.py"}
         items = [p for p in src.rglob("*") if not any(part in skip for part in p.parts)]
         total = max(len(items), 1)
         for i, item in enumerate(items):
@@ -251,9 +256,17 @@ class InstallerWindow(QWidget):
                 dest.mkdir(parents=True, exist_ok=True)
             else:
                 shutil.copy2(item, dest)
-            self.progress.setValue(int((i + 1) / total * 80))
+            self.progress.setValue(int((i + 1) / total * 70))
             if i % 20 == 0:
                 QApplication.processEvents()
+
+        # Копируем собранный exe из dist в папку установки
+        self.status.setText("Копируем лаунчер...")
+        QApplication.processEvents()
+        built = self._find_built_exe()
+        if built is not None:
+            shutil.copy2(built, dst / built.name)
+        self.progress.setValue(90)
 
         self._make_shortcuts(dst)
         self.progress.setValue(100)
@@ -267,11 +280,23 @@ class InstallerWindow(QWidget):
             self.install_btn.clicked.disconnect()
         except TypeError:
             pass
-        exe = next(dst.glob("*.exe"), None)
+
+        exe = next((p for p in dst.glob("*.exe") if "unins" not in p.name.lower()), None)
         if exe is not None:
-            self.install_btn.clicked.connect(lambda: os.startfile(exe))
+            self.install_btn.clicked.connect(lambda: self._launch_exe(exe))
+        elif (dst / "main.py").is_file():
+            # Дев-режим: exe не собран, запускаем исходники тем же Python
+            self.install_btn.clicked.connect(
+                lambda: subprocess.Popen([sys.executable, str(dst / "main.py")],
+                                         cwd=str(dst)))
         else:
-            self.install_btn.clicked.connect(lambda: os.startfile(dst / "main.py"))
+            self._on_install_error(
+                RuntimeError("Не найден RobWorld.exe. Собери его командой pyinstaller "
+                             "и запусти установщик заново."))
+
+    def _launch_exe(self, exe: Path) -> None:
+        subprocess.Popen([str(exe)], cwd=str(exe.parent))
+        self.close()
 
     def _on_install_error(self, error: Exception) -> None:
         """Ошибка установки: показываем окно с возможностью связаться с разработчиком."""
@@ -296,7 +321,6 @@ class InstallerWindow(QWidget):
         box.exec()
 
         if box.clickedButton() is contact:
-            # Копируем отчёт в буфер обмена — останется вставить в сообщение
             report = (
                 f"Ошибка установки Rob World\n\n{details}\n\n"
                 f"Путь установки: {self._target}"
@@ -318,10 +342,9 @@ class InstallerWindow(QWidget):
         """Ярлыки на рабочем столе и в меню Пуск (Windows)."""
         try:
             import winshell  # pip install winshell pywin32
-            target = dst / "main.py"
-            exe = next(dst.glob("*.exe"), None)
-            if exe is not None:
-                target = exe
+            exe = next((p for p in dst.glob("*.exe")
+                        if "unins" not in p.name.lower()), None)
+            target = exe if exe is not None else dst / "main.py"
             for base in (winshell.desktop(), winshell.start_menu()):
                 with winshell.shortcut(str(Path(base) / f"{APP_NAME}.lnk")) as sc:
                     sc.path = str(target)

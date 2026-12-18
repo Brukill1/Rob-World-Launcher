@@ -7,15 +7,16 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 
-from PyQt6.QtCore import (QEasingCurve, QParallelAnimationGroup,
-                          QPoint, QPropertyAnimation, QRectF, QSettings, Qt,
-                          QTimer, QUrl)
+from PyQt6.QtCore import (QEasingCurve, QObject, QParallelAnimationGroup,
+                          QPoint, QPropertyAnimation, pyqtSignal, QRectF,
+                          QSettings, Qt, QTimer, QUrl)
 from PyQt6.QtGui import (QColor, QDesktopServices, QLinearGradient,
                          QPainter, QPainterPath, QPixmap)
-from PyQt6.QtWidgets import (QApplication, QCheckBox, QFrame,
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QDialog, QFrame,
                              QGraphicsOpacityEffect, QHBoxLayout, QLabel,
-                             QLineEdit, QMessageBox, QPlainTextEdit,
+                             QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
                              QProgressBar, QPushButton, QScrollArea,
                              QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -47,7 +48,7 @@ BG_PATH = resource_path(os.path.join("resources", "background.png"))
 
 # Замени на адрес своего сервера — по нему лаунчер опрашивает онлайн
 SERVER_NAME = "ROB WORLD"
-SERVER_HOST = "play.robworld.example"
+SERVER_HOST = "play.funtimez.ru"
 SERVER_PORT = 25565
 
 # Замени заглушки на реальные ссылки проекта
@@ -60,12 +61,18 @@ LINKS = {
 
 # Локальные новости, показываются пока сервер с news.json недоступен
 FALLBACK_NEWS = [
-    {"date": "Скоро", "title": "Ограбление банка",
-     "text": "Сезонный ивент на новой карте: планируй налёт, собирай команду и уходи от погони."},
-    {"date": "Обновление", "title": "Отмывочная машина",
-     "text": "Добавлена отмывочная машина — для её использования обязательно наличие RobberMask."},
-    {"date": "Обновление", "title": "Чёрный рынок",
-     "text": "Открыт чёрный рынок: чертежи Blueprints теперь продаются за наличку."},
+    {"date": "12 декабря", "title": "Ограбление банка — уже скоро",
+     "text": "Собирай команду, планируй маршрут отхода и помни: сирена — это не звук, "
+             "это предупреждение. Сезонный ивент откроется вместе с новой картой.",
+     "image": "news_bank.png"},
+    {"date": "8 декабря", "title": "Отмывочная машина в деле",
+     "text": "Грязные криминальные деньги теперь можно превратить в чистые — если есть "
+             "RobberMask и немного терпения. Доход зависит от слаженности банды.",
+     "image": "news_launder.png"},
+    {"date": "1 декабря", "title": "Чёрный рынок открыт",
+     "text": "Blueprints и редкие чертежи теперь продаются за наличку. Курс меняется "
+             "каждый день — следи за ценами или плати спекулянтам вдвое.",
+     "image": "news_market.png"},
 ]
 
 STYLESHEET = f"""
@@ -90,9 +97,8 @@ QLabel#section {{
 QLabel#chip {{
     color: {ACCENT}; font-size: 11px; font-weight: 700; letter-spacing: 2px;
 }}
-QLabel#newsTitle {{ font-size: 16px; font-weight: 700; }}
-QLabel#serverTitle {{
-    font-size: 12px; font-weight: 700; color: #cfc9de; letter-spacing: 1px;
+QLabel#newsHead {{
+    font-size: 22px; font-weight: 800; color: white;
 }}
 QLabel#serverStatus {{ font-size: 12px; }}
 QLabel#dangerTitle {{
@@ -117,12 +123,6 @@ QPushButton#play {{
 }}
 QPushButton#play:hover {{ background-color: #ff5566; }}
 QPushButton#play:disabled {{ background-color: #57323c; color: #b99ea7; }}
-
-QPushButton#save {{
-    background-color: {ACCENT}; color: white; font-weight: 700;
-    border: none; border-radius: 8px; padding: 10px 30px;
-}}
-QPushButton#save:hover {{ background-color: #ff5566; }}
 
 QPushButton#ghost {{
     background: transparent; color: #cfc9de; font-weight: 600;
@@ -184,7 +184,7 @@ QCheckBox::indicator:checked {{
     image: url(none);
 }}
 
-QFrame#serverCard, QFrame#nickBox {{
+QFrame#nickBox {{
     background-color: rgba(255, 255, 255, 0.06);
     border: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: 10px;
@@ -207,11 +207,13 @@ QFrame#card {{
 }}
 
 QScrollArea {{ border: none; background: transparent; }}
+QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; margin: 0; }}
 QScrollBar::handle:vertical {{
     background: rgba(255, 255, 255, 0.15); border-radius: 4px; min-height: 30px;
 }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+
 QLabel#sidebarLogo {{
     font-size: 17px; font-weight: 800; letter-spacing: 3px;
     color: {ACCENT}; padding: 6px 10px 0 10px;
@@ -230,7 +232,7 @@ QPlainTextEdit#console {{
 
 
 class TitleBar(QWidget):
-    """Шапка окна: логотип, свернуть/закрыть, перетаскивание."""
+    """Шапка окна: логотип, версия, свернуть/закрыть, перетаскивание."""
 
     def __init__(self, window: "LauncherWindow") -> None:
         super().__init__(window)
@@ -240,6 +242,9 @@ class TitleBar(QWidget):
 
         logo = QLabel(APP_NAME)
         logo.setObjectName("logo")
+
+        version = QLabel(f"v. {remote.LAUNCHER_VERSION}")
+        version.setStyleSheet("font-size: 12px; color: #6f6884; margin-right: 8px;")
 
         min_btn = QPushButton("–")
         min_btn.setObjectName("min")
@@ -253,6 +258,7 @@ class TitleBar(QWidget):
         row.setContentsMargins(24, 4, 4, 4)
         row.addWidget(logo)
         row.addStretch()
+        row.addWidget(version)
         row.addWidget(min_btn)
         row.addWidget(close_btn)
 
@@ -305,8 +311,197 @@ class StatusDot(QWidget):
         painter.drawEllipse(self.rect().adjusted(3, 3, -3, -3))
 
 
+class CoverImageLabel(QLabel):
+    """Фотокарточка новости: заполняет ширину, фиксированная высота,
+    лишнее обрезается по центру, углы скруглены."""
+
+    def __init__(self, pixmap: QPixmap, height: int = 240) -> None:
+        super().__init__()
+        self._pixmap = pixmap
+        self._height = height
+        self.setFixedHeight(height)
+        self.setMinimumHeight(height)
+
+    def paintEvent(self, _event) -> None:
+        if self._pixmap.isNull():
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        # Скруглённая рамка-клип
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()), 10, 10)
+        painter.setClipPath(path)
+
+        # Cover: масштабируем так, чтобы заполнить всю область, центр оставляем
+        w, h = self.width(), self._height
+        scale = max(w / self._pixmap.width(), h / self._pixmap.height())
+        scaled = self._pixmap.scaled(
+            int(self._pixmap.width() * scale),
+            int(self._pixmap.height() * scale),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        x = (w - scaled.width()) // 2
+        y = (h - scaled.height()) // 2
+        painter.drawPixmap(x, y, scaled)
+
+
+class UpdateDialog(QDialog):
+    """Окно обновления: прогресс скачивания, скорость, остаток времени."""
+
+    class Signals(QObject):
+        progress = pyqtSignal(int, int)
+        stage = pyqtSignal(str)
+        done = pyqtSignal(str)
+
+    def __init__(self, parent, info: dict) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Обновление Rob World")
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint |
+                            Qt.WindowType.Dialog)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setModal(True)
+        self.setFixedSize(460, 260)
+
+        self.info = info
+        self._cancelled = False
+        self._last_copied = 0
+        self._last_time = time.monotonic()
+        self._downloaded_path = ""
+
+        self.signals = self.Signals()
+        self.signals.progress.connect(self._on_progress)
+        self.signals.stage.connect(self._on_stage)
+        self.signals.done.connect(self._on_done)
+
+        # Тёмная подложка вместо прозрачности диалога
+        bg = QFrame(self)
+        bg.setObjectName("panel")
+        bg.setGeometry(self.rect())
+        bg.setStyleSheet(self.parent().styleSheet())
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(28, 24, 28, 22)
+        root.setSpacing(10)
+
+        title = QLabel("ОБНОВЛЕНИЕ ЛАУНЧЕРА")
+        title.setStyleSheet(
+            f"font-size: 17px; font-weight: 800; letter-spacing: 3px; color: {ACCENT};")
+        root.addWidget(title)
+
+        version = QLabel(
+            f"Версия {remote.LAUNCHER_VERSION}  →  {info.get('version', '?')}")
+        version.setObjectName("muted")
+        root.addWidget(version)
+
+        if info.get("notes"):
+            notes = QLabel(str(info["notes"]))
+            notes.setObjectName("muted")
+            notes.setWordWrap(True)
+            root.addWidget(notes)
+
+        root.addSpacing(6)
+
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(12)
+        self.bar.setRange(0, 1000)
+        root.addWidget(self.bar)
+
+        self.detail = QLabel("Подготовка к скачиванию...")
+        self.detail.setObjectName("muted")
+        root.addWidget(self.detail)
+
+        root.addStretch(1)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        cancel_btn = QPushButton("Отмена")
+        cancel_btn.setObjectName("ghost")
+        cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        cancel_btn.setFixedWidth(130)
+        cancel_btn.clicked.connect(self._cancel)
+        btn_row.addWidget(cancel_btn)
+        root.addLayout(btn_row)
+
+    def start(self) -> None:
+        """Показать окно и начать скачивание в фоне."""
+        threading.Thread(
+            target=self._worker, args=(self.signals,), daemon=True).start()
+        self.exec()
+
+    def _cancel(self) -> None:
+        self._cancelled = True
+        self.reject()
+
+    def is_cancelled(self) -> bool:
+        return self._cancelled
+
+    def _worker(self, signals) -> None:
+        try:
+            def on_progress(copied: int, total: int) -> None:
+                if self._cancelled:
+                    raise InterruptedError("Обновление отменено")
+                signals.progress.emit(copied, total)
+
+            signals.stage.emit("Скачивание...")
+            path = updater.download(
+                self.info["url"], BASE_DIR, on_progress=on_progress)
+            signals.stage.emit("Устанавливаем...")
+            self._downloaded_path = path
+            signals.done.emit(path)
+        except InterruptedError:
+            signals.done.emit("")
+        except Exception as error:
+            try:
+                self.parent()._log(f"Ошибка обновления: {error}")
+            except Exception:
+                pass
+            signals.done.emit("")
+
+    # ---------- Обновление вида ----------
+
+    def _on_stage(self, text: str) -> None:
+        self.detail.setText(text)
+
+    def _on_progress(self, copied: int, total: int) -> None:
+        total = max(total, 1)
+        self.bar.setValue(int(copied / total * 1000))
+
+        now = time.monotonic()
+        dt = now - self._last_time
+        speed = 0.0
+        if dt > 0.2:
+            speed = (copied - self._last_copied) / dt
+            self._last_copied = copied
+            self._last_time = now
+
+        mb_done = copied / 1024 / 1024
+        mb_total = total / 1024 / 1024
+        if speed > 1024:
+            eta = (total - copied) / speed
+            self.detail.setText(
+                f"{mb_done:.1f} из {mb_total:.1f} МБ  ·  "
+                f"{speed / 1024 / 1024:.1f} МБ/с  ·  "
+                f"осталось ~{max(int(eta), 0)} сек")
+        else:
+            self.detail.setText(f"{mb_done:.1f} из {mb_total:.1f} МБ")
+
+    def _on_done(self, path: str) -> None:
+        if path:
+            self.detail.setText("Готово! Перезапускаем лаунчер...")
+            QTimer.singleShot(600, self.accept)
+        else:
+            if self._cancelled:
+                self.parent()._log("Обновление отменено")
+            else:
+                self.parent()._log("Не удалось скачать обновление")
+            self.reject()
+
+
 class LauncherWindow(QWidget):
-    SERVER_POLL_SECONDS = 60
     PULSE_THRESHOLD_DEFAULT = 80  # % заполненности, с которой пульсирует кнопка
 
     def __init__(self) -> None:
@@ -334,7 +529,6 @@ class LauncherWindow(QWidget):
         self.bridge.news.connect(self._on_news)
         self.bridge.log.connect(self._on_log)
         self.bridge.update_found.connect(self._on_update_found)
-        self.bridge.update_ready.connect(self._on_update_ready)
         self.bridge.integrity.connect(self._on_integrity)
 
         self._build_sidebar()
@@ -352,7 +546,7 @@ class LauncherWindow(QWidget):
         root.addLayout(right, 1)
 
         self._load_settings()
-        self._check_java()
+        self._center()
         self.fade_in()
 
         # Бегущая полоса прогресса на время запуска
@@ -383,8 +577,6 @@ class LauncherWindow(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        # Сначала обрезаем всё по скруглённому контуру,
-        # потом рисуем фон — углы окна останутся прозрачными
         path = QPainterPath()
         path.addRoundedRect(
             QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5),
@@ -427,6 +619,7 @@ class LauncherWindow(QWidget):
 
         # Логотип проекта: картинка, если есть, иначе текст
         logo_path = resource_path(os.path.join("resources", "logo.png"))
+        logo_added = False
         if os.path.isfile(logo_path):
             pixmap = QPixmap(logo_path)
             if not pixmap.isNull():
@@ -436,22 +629,29 @@ class LauncherWindow(QWidget):
                 logo_image.setAlignment(Qt.AlignmentFlag.AlignLeft)
                 lay.addWidget(logo_image)
                 lay.addSpacing(14)
-            else:
-                lay.addWidget(self._text_logo())
-                lay.addSpacing(14)
-        else:
+                logo_added = True
+        if not logo_added:
             lay.addWidget(self._text_logo())
             lay.addSpacing(14)
+
+        # Онлайн сервера — сразу под логотипом
+        server_row = QHBoxLayout()
+        server_row.setContentsMargins(6, 0, 6, 0)
+        server_row.setSpacing(8)
+        self.status_dot = StatusDot()
+        server_row.addWidget(self.status_dot)
+        self.server_status_label = QLabel("Проверяем...")
+        self.server_status_label.setObjectName("serverStatus")
+        server_row.addWidget(self.server_status_label, 1)
+        lay.addLayout(server_row)
+        lay.addSpacing(12)
 
         self.nav_buttons: dict[str, QPushButton] = {}
         rows = [
             ("▶  Играть", self._open_play),
             ("📰  Новости", lambda: self._open_page(1)),
-            ("💬  Discord", lambda: self._open_link("Discord")),
-            ("✈  Telegram", lambda: self._open_link("Telegram")),
-            ("📖  Wiki", lambda: self._open_link("Wiki")),
-            ("🌐  Сайт", lambda: self._open_link("Сайт")),
-            ("🖥  Консоль", lambda: self._open_page(3)),
+            ("🌐  Соцсети", self._open_social),
+            ("🖥  Журнал", lambda: self._open_page(3)),
             ("⚙  Настройки", lambda: self._open_page(2)),
         ]
 
@@ -463,28 +663,8 @@ class LauncherWindow(QWidget):
             self.nav_buttons[name] = btn
             lay.addWidget(btn)
 
-        # Раздвигатель: прижимает блок ника и статуса к самому низу
+        # Раздвигатель: прижимает блок ника к самому низу
         lay.addStretch(1)
-
-        # Статус сервера: крупная карточка с пульсирующим индикатором
-        server_card = QFrame()
-        server_card.setObjectName("serverCard")
-        sc = QVBoxLayout(server_card)
-        sc.setContentsMargins(14, 12, 14, 12)
-        sc.setSpacing(4)
-        title = QLabel(SERVER_NAME)
-        title.setObjectName("serverTitle")
-        sc.addWidget(title)
-        status_row = QHBoxLayout()
-        status_row.setSpacing(8)
-        self.status_dot = StatusDot()
-        status_row.addWidget(self.status_dot)
-        self.server_status_label = QLabel("Проверяем...")
-        self.server_status_label.setObjectName("serverStatus")
-        status_row.addWidget(self.server_status_label, 1)
-        sc.addLayout(status_row)
-        lay.addWidget(server_card)
-        lay.addSpacing(8)
 
         # Ввод ника прямо в панели
         nick_box = QFrame()
@@ -552,7 +732,6 @@ class LauncherWindow(QWidget):
         lay.addWidget(self.status_label)
         self.pages.addWidget(play_page)
 
-        # Порядок элементов для каскадного появления при старте
         self._intro_widgets = [kicker, title, tagline, self.progress,
                                self.play_btn, self.status_label]
 
@@ -560,24 +739,61 @@ class LauncherWindow(QWidget):
         self.pages.addWidget(self._build_settings_page())
         self.pages.addWidget(self._build_console_page())
 
-    def _news_card(self, date: str, title: str, text: str) -> QFrame:
+    def _news_card(self, date: str, title: str, text: str, image: str = "") -> QFrame:
         card = QFrame()
         card.setObjectName("card")
         card.setCursor(Qt.CursorShape.PointingHandCursor)
         cl = QVBoxLayout(card)
-        cl.setContentsMargins(20, 14, 20, 16)
-        cl.setSpacing(6)
+        cl.setContentsMargins(20, 16, 20, 18)
+        cl.setSpacing(10)
+
+        # Дата над заголовком — мелким акцентным
         chip = QLabel(date.upper())
         chip.setObjectName("chip")
         cl.addWidget(chip)
+
+        # Крупный заголовок
         head = QLabel(title)
-        head.setObjectName("newsTitle")
+        head.setObjectName("newsHead")
+        head.setWordWrap(True)
         cl.addWidget(head)
+
+        # Фотокарточка сразу после заголовка
+        if image:
+            pixmap = self._load_news_image(image)
+            if not pixmap.isNull():
+                cl.addWidget(CoverImageLabel(pixmap, height=240))
+
+        # Текст под фотографией
         body = QLabel(text)
         body.setObjectName("muted")
         body.setWordWrap(True)
         cl.addWidget(body)
+
         return card
+
+    def _load_news_image(self, image: str) -> QPixmap:
+        """Картинка новости: локальный файл или URL с кешированием в папке игры."""
+        if image.startswith("http"):
+            import hashlib
+            cache_dir = os.path.join(core.game_dir(), "news_cache")
+            os.makedirs(cache_dir, exist_ok=True)
+            name = hashlib.md5(image.encode()).hexdigest() + ".png"
+            path = os.path.join(cache_dir, name)
+            if not os.path.isfile(path):
+                try:
+                    request = urllib.request.Request(
+                        image, headers={"User-Agent": "RobWorldLauncher"})
+                    with urllib.request.urlopen(request, timeout=15) as response:
+                        with open(path, "wb") as f:
+                            f.write(response.read())
+                except Exception:
+                    self._log(f"Картинка новости не скачалась: {image}")
+                    return QPixmap()
+            return QPixmap(path)
+        # Локальный файл из ресурсов лаунчера
+        path = resource_path(os.path.join("resources", "news", image))
+        return QPixmap(path) if os.path.isfile(path) else QPixmap()
 
     def _build_news_page(self) -> QWidget:
         wrapper = QWidget()
@@ -595,10 +811,12 @@ class LauncherWindow(QWidget):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
         container = QWidget()
         self._news_layout = QVBoxLayout(container)
-        self._news_layout.setContentsMargins(0, 0, 0, 0)
-        self._news_layout.setSpacing(12)
+        self._news_layout.setContentsMargins(0, 4, 0, 0)
+        self._news_layout.setSpacing(18)
         self._news_layout.addStretch(1)
         scroll.setWidget(container)
         pl.addWidget(scroll, 1)
@@ -608,7 +826,6 @@ class LauncherWindow(QWidget):
         return wrapper
 
     def _populate_news(self, items: list) -> None:
-        """Перезаполняет список новостей (последний элемент layout — растяжка)."""
         while self._news_layout.count() > 1:
             item = self._news_layout.takeAt(0)
             widget = item.widget()
@@ -618,7 +835,8 @@ class LauncherWindow(QWidget):
             self._news_layout.addWidget(
                 self._news_card(str(record.get("date", "")),
                                 str(record.get("title", "")),
-                                str(record.get("text", ""))))
+                                str(record.get("text", "")),
+                                str(record.get("image", ""))))
 
     def _build_settings_page(self) -> QWidget:
         wrapper = QWidget()
@@ -627,8 +845,8 @@ class LauncherWindow(QWidget):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("QScrollArea { border: none; background: transparent; } "
-                             "QScrollArea > QWidget > QWidget { background: transparent; }")
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
         panel = QFrame()
         panel.setObjectName("panel")
         pl = QVBoxLayout(panel)
@@ -662,6 +880,7 @@ class LauncherWindow(QWidget):
             pl.addLayout(r)
 
         # ---------- Игра ----------
+
         self.ram_spin = QSpinBox()
         self.ram_spin.setRange(2, 32)
         self.ram_spin.setSuffix(" ГБ")
@@ -672,6 +891,7 @@ class LauncherWindow(QWidget):
         row("Оперативная память для Minecraft", self.ram_spin)
 
         # ---------- Лаунчер ----------
+
         self.poll_spin = QSpinBox()
         self.poll_spin.setRange(10, 300)
         self.poll_spin.setSuffix(" сек")
@@ -688,8 +908,7 @@ class LauncherWindow(QWidget):
         self.integrity_check = QCheckBox()
 
         section("Лаунчер")
-        
-        # Строка с текущей версией
+
         version_row = QHBoxLayout()
         version_caption = QLabel(f"Версия лаунчера: {remote.LAUNCHER_VERSION}")
         version_caption.setObjectName("muted")
@@ -703,7 +922,6 @@ class LauncherWindow(QWidget):
         check_row("Автообновление лаунчера", self.auto_update_check)
         check_row("Проверять файлы игры при запуске", self.integrity_check)
 
-        # Кнопки действий
         pl.addSpacing(8)
         checks_row = QHBoxLayout()
         check_files_btn = QPushButton("Проверить файлы")
@@ -712,19 +930,18 @@ class LauncherWindow(QWidget):
         check_files_btn.setFixedWidth(170)
         check_files_btn.clicked.connect(
             lambda: threading.Thread(target=self._integrity_worker, daemon=True).start())
-
         check_updates_btn = QPushButton("Проверить обновления")
         check_updates_btn.setObjectName("ghost")
         check_updates_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         check_updates_btn.setFixedWidth(200)
         check_updates_btn.clicked.connect(self._manual_check_updates)
-
         checks_row.addWidget(check_files_btn)
         checks_row.addWidget(check_updates_btn)
         checks_row.addStretch()
         pl.addLayout(checks_row)
 
         # ---------- Пути ----------
+
         self.launcher_path_edit = QLineEdit(BASE_DIR)
         self.launcher_path_edit.setReadOnly(True)
         self.launcher_path_edit.setObjectName("pathEdit")
@@ -737,6 +954,7 @@ class LauncherWindow(QWidget):
         row("Папка Minecraft", self.game_path_edit)
 
         # ---------- Опасная зона ----------
+
         danger = QFrame()
         danger.setObjectName("dangerZone")
         dl = QVBoxLayout(danger)
@@ -759,7 +977,6 @@ class LauncherWindow(QWidget):
 
         pl.addStretch()
 
-        # Сохранение настроек
         self.ram_spin.valueChanged.connect(self._save_settings)
         self.poll_spin.valueChanged.connect(self._on_poll_changed)
         self.pulse_spin.valueChanged.connect(self._save_settings)
@@ -777,7 +994,7 @@ class LauncherWindow(QWidget):
         pl = QVBoxLayout(panel)
         pl.setContentsMargins(20, 16, 20, 16)
         pl.setSpacing(10)
-        pl.addWidget(self._header("Консоль"))
+        pl.addWidget(self._header("Журнал"))
         hint = QLabel("Журнал работы лаунчера. Можно выделить текст и скопировать для поддержки.")
         hint.setObjectName("muted")
         pl.addWidget(hint)
@@ -794,6 +1011,14 @@ class LauncherWindow(QWidget):
         return label
 
     # ---------- Анимации ----------
+
+    def _center(self) -> None:
+        """Окно по центру экрана (учитывает панель задач)."""
+        screen = self.screen().availableGeometry()
+        self.move(
+            screen.x() + (screen.width() - self.width()) // 2,
+            screen.y() + (screen.height() - self.height()) // 2,
+        )
 
     def fade_in(self) -> None:
         """Окно выезжает снизу и плавно проявляется (нативная прозрачность)."""
@@ -822,7 +1047,6 @@ class LauncherWindow(QWidget):
         QTimer.singleShot(250, self._animate_entrance)
 
     def _animate_entrance(self) -> None:
-        """Заголовок, прогресс и кнопка выплывают по очереди."""
         if self._entrance_done:
             return
         self._entrance_done = True
@@ -842,7 +1066,6 @@ class LauncherWindow(QWidget):
             delay += 80
 
     def _start_pulse(self) -> None:
-        """Кнопка ИГРАТЬ пульсирует, когда сервер почти полон."""
         if self._pulse_anim is not None:
             return
         effect = QGraphicsOpacityEffect(self.play_btn)
@@ -882,6 +1105,23 @@ class LauncherWindow(QWidget):
     def _open_play(self) -> None:
         self._open_page(0)
 
+    def _open_social(self) -> None:
+        """Меню со всеми ссылками проекта."""
+        menu = QMenu(self)
+        menu.setStyleSheet(f"""
+            QMenu {{ background-color: #1d1420; color: #cfc9de;
+                     border: 1px solid rgba(255,255,255,0.12);
+                     border-radius: 8px; padding: 6px; }}
+            QMenu::item {{ padding: 8px 28px; border-radius: 6px; }}
+            QMenu::item:selected {{ background-color: rgba(255, 59, 78, 0.25);
+                                    color: white; }}
+        """)
+        for name in ("Discord", "Telegram", "Wiki", "Сайт"):
+            action = menu.addAction(name)
+            action.triggered.connect(lambda _=False, n=name: self._open_link(n))
+        btn = self.nav_buttons["🌐  Соцсети"]
+        menu.exec(btn.mapToGlobal(QPoint(btn.width(), 0)))
+
     def _open_link(self, name: str) -> None:
         url = LINKS.get(name, "")
         if not url or "твоя" in url or "example" in url:
@@ -904,8 +1144,6 @@ class LauncherWindow(QWidget):
     def _on_nick_saved(self) -> None:
         nick = self.nick_input.text().strip()
         self.settings.setValue("nick", nick)
-        if hasattr(self, "nick_edit"):
-            self.nick_edit.setText(nick)
 
     # ---------- Статус сервера ----------
 
@@ -936,7 +1174,7 @@ class LauncherWindow(QWidget):
             self._log("Сервер недоступен (нет ответа)")
             self._stop_pulse()
 
-    # ---------- Консоль ----------
+    # ---------- Журнал ----------
 
     def _on_log(self, text: str) -> None:
         stamp = time.strftime("%H:%M:%S")
@@ -983,6 +1221,28 @@ class LauncherWindow(QWidget):
         else:
             self._log(f"Обновлений нет (версия {remote.LAUNCHER_VERSION})")
 
+    def _manual_check_updates(self) -> None:
+        """Проверка по требованию: диалог всегда показывает результат."""
+        self._log("Ручная проверка обновлений...")
+        threading.Thread(target=self._manual_update_worker, daemon=True).start()
+
+    def _manual_update_worker(self) -> None:
+        try:
+            info = remote.fetch_latest()
+        except Exception as error:
+            self._log(f"Проверка не удалась: {error}")
+            self.bridge.update_found.emit(None)
+            return
+
+        local = tuple(int(part) for part in remote.LAUNCHER_VERSION.split("."))
+        remote_ver = tuple(int(part) for part in str(info.get("version", "0")).split("."))
+
+        if remote_ver > local:
+            self.bridge.update_found.emit(info)
+        else:
+            self._log(f"У тебя последняя версия ({remote.LAUNCHER_VERSION})")
+            self.bridge.update_found.emit({"up_to_date": True})
+
     def _on_update_found(self, info: dict) -> None:
         # 1. Нет связи с сервером
         if info is None:
@@ -1007,64 +1267,19 @@ class LauncherWindow(QWidget):
             self._log("Обновление работает только в собранной версии (exe)")
             return
 
-        # 4. Показываем диалог с вопросом — только здесь создаётся reply
-        reply = QMessageBox.question(
-            self, "Обновление Rob World",
-            f"Доступна версия {info['version']}.\n"
-            f"{info.get('notes', '')}\n\nСкачать и установить сейчас?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
-            self._log("Обновление отложено игроком")
+        # 4. Скачиваем через красивое окно обновления
+        self._run_update(info)
+
+    def _run_update(self, info: dict) -> None:
+        """Открывает окно обновления: скачало → заменило exe → перезапустилось."""
+        dialog = UpdateDialog(self, info)
+        dialog.start()          # модальное окно, вернётся после завершения
+        if dialog.is_cancelled():
+            self._log("Обновление отменено игроком")
             return
-
-        # 5. Скачиваем в фоне
-        threading.Thread(target=self._update_download_worker,
-                         args=(info,), daemon=True).start()
-
-
-    def _manual_check_updates(self) -> None:
-        """Проверка по требованию: диалог всегда показывает результат."""
-        self._log("Ручная проверка обновлений...")
-        threading.Thread(target=self._manual_update_worker, daemon=True).start()
-
-    def _manual_update_worker(self) -> None:
-        try:
-            info = remote.fetch_latest()
-        except Exception as error:
-            self._log(f"Проверка не удалась: {error}")
-            self.bridge.update_found.emit(None)
-            return
-
-        local = tuple(int(part) for part in remote.LAUNCHER_VERSION.split("."))
-        remote_ver = tuple(int(part) for part in str(info.get("version", "0")).split("."))
-
-        if remote_ver > local:
-            self.bridge.update_found.emit(info)
-        else:
-            self._log(f"У тебя последняя версия ({remote.LAUNCHER_VERSION})")
-            self.bridge.update_found.emit({"up_to_date": True})
-
-    def _update_download_worker(self, info: dict) -> None:
-        try:
-            self._log("Скачивание обновления...")
-            path = updater.download(
-                info["url"], BASE_DIR,
-                on_progress=lambda copied, total:
-                    self._log(f"Обновление: {int(copied / total * 100)}%"),
-            )
-        except Exception as error:
-            self._log(f"Ошибка скачивания обновления: {error}")
-            return
-        self._log("Обновление скачано, применяем...")
-        updater.apply_and_restart(path)
-        self.bridge.update_ready.emit()
-
-
-    def _on_update_ready(self) -> None:
-        self.close()
-        QApplication.quit()
+        if dialog._downloaded_path:
+            self._log("Обновление установлено, перезапуск...")
+            updater.apply_and_restart(dialog._downloaded_path)
 
     # ---------- Целостность файлов игры ----------
 
@@ -1160,17 +1375,12 @@ class LauncherWindow(QWidget):
             bat.write('@echo off\r\n')
             bat.write('timeout /t 2 /nobreak >nul\r\n')
             if frozen:
-                # На случай, если копия exe ещё висит в памяти
                 bat.write(f'taskkill /f /im "{exe_name}" >nul 2>&1\r\n')
-            # Папка игры (может совпадать с папкой лаунчера — тогда вторая команда ничего не сделает)
             bat.write(f'rmdir /s /q "{game_dir}" >nul 2>&1\r\n')
             if frozen:
-                # Папка лаунчера вместе с exe и маркером
                 bat.write(f'rmdir /s /q "{BASE_DIR}" >nul 2>&1\r\n')
-            # Ярлыки: рабочий стол и меню Пуск
             bat.write(f'del /f /q "{desktop}" >nul 2>&1\r\n')
             bat.write(f'del /f /q "{start_menu}" >nul 2>&1\r\n')
-            # Настройки в реестре
             bat.write('reg delete "HKCU\\Software\\RobWorld" /f >nul 2>&1\r\n')
             bat.write('del "%~f0"\r\n')
         subprocess.Popen(
@@ -1202,7 +1412,6 @@ class LauncherWindow(QWidget):
 
     def _on_progress(self, current: int, maximum: int) -> None:
         maximum = max(maximum, 1)
-        # Реальный прогресс: останавливаем бегущую полосу
         self._busy_timer.stop()
         self.progress.setRange(0, maximum)
         self.progress.setValue(min(current, maximum))
@@ -1230,7 +1439,6 @@ class LauncherWindow(QWidget):
         self.play_btn.setEnabled(False)
         self.play_btn.setText("ЗАПУСК...")
         self._log("Запуск игры")
-        # Полоса оживает: бегущий красный сегмент до появления реального прогресса
         self._busy_pos = 0
         self.progress.setRange(0, 12)
         self.progress.setValue(0)

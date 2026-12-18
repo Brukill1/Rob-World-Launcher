@@ -12,11 +12,10 @@ from .account import offline_uuid
 GAME_VERSION = "1.21.11"
 REQUIRED_JAVA_MAJOR = 21
 
-
 def game_dir() -> str:
-    base = os.path.join(os.path.expanduser("~"), ".brukill")
-    os.makedirs(base, exist_ok=True)
-    return base
+    """Папка игры — своя у каждого пользователя Windows."""
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.join(base, ".robworld")
 
 
 def is_installed() -> bool:
