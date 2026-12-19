@@ -8,7 +8,7 @@ UPDATE_URL = "https://raw.githubusercontent.com/Brukill1/rob-world-launcher/main
 MANIFEST_URL = "https://raw.githubusercontent.com/Brukill1/rob-world-launcher/main/manifest.json"
 
 # Версия лаунчера: поднимай при каждом релизе
-LAUNCHER_VERSION = "1.0.1"
+LAUNCHER_VERSION = "1.0.2"
 
 
 def fetch_json(url: str, timeout: int = 10):
