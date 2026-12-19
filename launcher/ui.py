@@ -26,6 +26,7 @@ from . import remote
 from . import server_status
 from . import updater
 from .bridge import Bridge
+from . import fabric_setup
 
 APP_NAME = "ROB WORLD"
 ACCENT = "#ff3b4e"
@@ -1433,47 +1434,23 @@ class LauncherWindow(QWidget):
             self.status_label.setText("Игра закрыта")
 
     # ---------- Запуск ----------
-
-    def play(self) -> None:
-        self._save_settings()
-        self.play_btn.setEnabled(False)
-        self.play_btn.setText("ЗАПУСК...")
-        self._log("Запуск игры")
-        self._busy_pos = 0
-        self.progress.setRange(0, 12)
-        self.progress.setValue(0)
-        self._busy_timer.start(90)
-        threading.Thread(target=self._worker, daemon=True).start()
-
     def _busy_step(self) -> None:
         self._busy_pos = (self._busy_pos + 1) % 16
         self.progress.setValue(self._busy_pos)
 
-    def _worker(self) -> None:
-        nick = self.nick_input.text().strip() or "Player"
-        ram = self.ram_spin.value()
-        executable = None
-        try:
-            if not core.is_installed():
-                self._on_status("Скачивание Minecraft 1.21.11...")
-                self._log("Скачивание Minecraft 1.21.11...")
-                core.install_version({
-                    "setStatus": lambda s: self.bridge.status.emit(s),
-                    "setProgress": lambda v: self.bridge.progress.emit(v, self._max),
-                    "setMax": self._on_max,
-                })
-            self._on_status("Запуск Minecraft...")
-            cmd = core.build_command(nick, ram, executable)
-            self._on_status("Minecraft запущен")
-            self._log("Minecraft запущен")
-            code = core.run_game(cmd, core.game_dir())
-            self.bridge.finished.emit(code == 0)
-        except Exception as error:
-            import traceback
-            traceback.print_exc()
-            self._on_status(f"Ошибка: {error}")
-            self._log(f"Ошибка запуска: {error}")
-            self.bridge.finished.emit(False)
+    def play(self):
+        nick = "Player"
+        ram = 4
+        threading.Thread(target=self._worker, args=(nick, ram), daemon=True).start()
+
+    def _worker(self, nick: str, ram: int):
+        mc_dir = str(core.game_dir())
+
+        fabric_setup.ensure_vanilla(mc_dir, on_status=print)
+        fabric_version = fabric_setup.ensure_fabric(mc_dir, on_status=print)
+        fabric_setup.deploy_client_pack(mc_dir)
+        cmd = fabric_setup.build_command(nick, ram, mc_dir, fabric_version)
+        fabric_setup.run_game(cmd, cmd and mc_dir)
 
     def _on_max(self, maximum: int) -> None:
         self._max = max(int(maximum), 1)
