@@ -1,0 +1,4 @@
+PyQt6>=6.6
+pywin32>=306
+winshell>=0.6
+pyinstaller>=6.0
