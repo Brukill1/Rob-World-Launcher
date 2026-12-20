@@ -1,5 +1,5 @@
 {
   "version": "1.0.3",
-  "url": "https://github.com/Brukill1/RobWorld/releases/latest/download/RobWorld.exe",
-  "notes": "• Красивое окно обновления внутри лаунчера\n• Исправлен запуск установленного лаунчера\n• Стабильная работа автообновления"
+  "url": "https://github.com/Brukill1/Rob-World-Launcher/releases/latest/download/RobWorld.exe",
+  "notes": "• Автообновление с красивым диалогом\n• Исправлен запуск лаунчера\n• Стабильная работа Fabric-клиента"
 }

@@ -7,7 +7,7 @@ APP_VERSION = "1.0.3"
 LAUNCHER_EXE_NAME = "Rob World.exe"
 MARKER_FILE = "installed.flag"
 
-GITHUB_REPO = "Brukill1/RobWorld"
+GITHUB_REPO = "Brukill1/Rob-World-Launcher"
 DISCORD_URL = "https://discord.gg/your-invite"          # <- твоя ссылка Discord
 
 ACCENT = "#ff3b4e"
