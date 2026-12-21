@@ -17,6 +17,8 @@ from robworld.launcher.pages.settings_page import SettingsPage
 from robworld.launcher.pages.social_page import SocialPage
 from robworld.launcher.widgets import theme
 from robworld.launcher.widgets.sidebar import Sidebar
+from robworld.launcher.widgets.launch_bar import LaunchBar
+from robworld.services.client_deploy import ClientDeployWorker, is_installed
 
 PAGES = ("home", "news", "social", "settings")
 
@@ -84,6 +86,11 @@ class LauncherWindow(QWidget):
         self.overlay = BootOverlay(self)
         self.overlay.hide()
 
+        # полоса запуска игры — отдельный слой поверх контента
+        self.launch_bar = LaunchBar()
+        self.launch_bar.setParent(self)
+        self.launch_bar.hide()
+
         # сигналы
         self.sidebar.navigate.connect(self.navigate)
         self.sidebar.support_requested.connect(self._open_support)
@@ -136,9 +143,16 @@ class LauncherWindow(QWidget):
     def resizeEvent(self, e) -> None:  # noqa: N802
         super().resizeEvent(e)
         self._apply_mask()
-        self._controls.move(self.width() - self._controls.width() - 18, 12)
-        if self.overlay is not None:
-            self.overlay.setGeometry(self.rect())
+        controls = getattr(self, "_controls", None)
+        if controls is not None:
+            controls.move(self.width() - controls.width() - 18, 12)
+        bar = getattr(self, "launch_bar", None)
+        if bar is not None:
+            bar_h = max(bar.sizeHint().height(), 4)
+            bar.setGeometry(260, 46, self.width() - 284, bar_h)
+        overlay = getattr(self, "overlay", None)
+        if overlay is not None:
+            overlay.setGeometry(self.rect())
 
     # --- навигация с анимацией ---------------------------------------------
     def navigate(self, key: str) -> None:
@@ -178,14 +192,52 @@ class LauncherWindow(QWidget):
 
     # --- кнопка ИГРАТЬ ---------------------------------------------------------
     def _start_game(self) -> None:
+        self.launch_bar.raise_()
+        self.launch_bar.start("проверка клиента…")
+        if is_installed():
+            self._launch_game()
+            return
+        self.home_page.set_progress(0, "загрузка клиента…")
+        self._deploy = ClientDeployWorker()
+        self._deploy.status.connect(self._on_launch_status)
+        self._deploy.progress.connect(self._on_client_progress)
+        self._deploy.done.connect(self._on_client_ready)
+        self._deploy.failed.connect(self._on_deploy_failed)
+        self._deploy.start()
+        self._workers.append(self._deploy)
+
+    def _on_client_progress(self, pct: int, text: str) -> None:
+        self.home_page.set_progress(pct, text)
+
+    def _on_client_ready(self, path: str) -> None:
+        core_log.append(f"клиент установлен: {path}")
+        self.home_page.set_progress(100, "клиент готов")
+        self._launch_game()
+
+    def _on_deploy_failed(self, text: str) -> None:
+        self.launch_bar.finish()
+        from PyQt6.QtWidgets import QMessageBox
+        QMessageBox.critical(self, config.APP_NAME, f"Не удалось загрузить клиент:\n{text}")
+
+    def _launch_game(self) -> None:
         from robworld.services import minecraft
         minecraft.launch_in_thread(self, self.settings_page.settings,
-                                   lambda s: core_log.append(f"launcher: {s}"),
-                                   self._on_launch_error)
+                                   self._on_launch_status,
+                                   self._on_launch_error,
+                                   self._on_launch_progress)
+
+    def _on_launch_status(self, text: str) -> None:
+        core_log.append(f"launcher: {text}")
+
+    def _on_launch_progress(self, pct: int, text: str) -> None:
+        self.launch_bar.progress(pct, text)
+        self.home_page.set_progress(pct, text)
 
     def _on_launch_error(self, text: str) -> None:
         from PyQt6.QtWidgets import QMessageBox
-        QMessageBox.critical(self, config.APP_NAME, f"Не удалось запустить игру:\n{text}")
+        self.launch_bar.fail(text)
+        QMessageBox.critical(self, config.APP_NAME,
+                             f"Не удалось запустить игру:\n{text}")
 
     # --- стартовая последовательность --------------------------------------------
     def _boot_sequence(self) -> None:
@@ -206,6 +258,7 @@ class LauncherWindow(QWidget):
         from robworld.services.fabric_setup import FabricWorker
         self._fabric = FabricWorker(self.settings_page.settings)
         self._fabric.done.connect(self._on_fabric)
+        self._fabric.error.connect(lambda t: core_log.append(f"fabric (старт): {t}"))
         self._fabric.start()
         self._workers.append(self._fabric)
 

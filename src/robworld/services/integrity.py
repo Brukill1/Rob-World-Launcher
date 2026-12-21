@@ -7,14 +7,16 @@ from pathlib import Path
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
-from robworld import config
 from robworld.core.paths import install_dir, resource_path
+from robworld.services import client_deploy
 
 MANIFEST_NAME = "client_manifest.json"
 CHUNK = 1024 * 1024
 
 
 def client_root(settings) -> Path:
+    if client_deploy.is_installed():
+        return client_deploy.client_dir()
     saved = settings.client_dir()
     if saved:
         return Path(saved)
@@ -66,7 +68,6 @@ def check(root: Path, manifest: dict) -> list[str]:
 
 class IntegrityWorker(QThread):
     result = pyqtSignal(bool, list)  # ok, problems
-    progress = pyqtSignal(int, int)
 
     def __init__(self, settings) -> None:
         super().__init__()

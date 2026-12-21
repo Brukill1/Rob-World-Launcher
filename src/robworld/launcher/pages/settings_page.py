@@ -1,18 +1,19 @@
 """Настройки: карточки-секции, скролл, черновик значений и кнопка Сохранить."""
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
-                             QLineEdit, QMessageBox, QPushButton, QScrollArea,
+                             QLineEdit, QPushButton, QScrollArea,
                              QSlider, QSpinBox, QVBoxLayout, QWidget)
 
 from robworld import config
-from robworld.core.paths import exe_dir, install_dir
+from robworld.core.paths import install_dir
 from robworld.core.settings import Settings
 from robworld.launcher.widgets import theme
+from robworld.launcher.widgets.danger_zone import DangerZone
+from robworld.launcher.widgets.paths_info import PathsInfo
 
 
 class SectionCard(QFrame):
@@ -169,28 +170,12 @@ class SettingsPage(QWidget):
         pulse_card.add_layout(pulse_row)
         lay.addWidget(pulse_card)
 
-        # --- опасная зона ---
-        danger = QFrame()
-        danger.setObjectName("DangerCard")
-        danger.setStyleSheet(
-            f"QFrame#DangerCard {{ background: rgba(255,59,78,0.08);"
-            f"border: 1px solid rgba(255,59,78,0.45); border-radius: 12px; }}")
-        dlay = QHBoxLayout(danger)
-        dlay.setContentsMargins(18, 12, 12, 12)
-        dtext = QLabel("Удаление лаунчера сотрёт его файлы с диска.\n"
-                       "Это действие нельзя отменить.")
-        dtext.setStyleSheet("color: #ffb3ba; font-size: 12px; border: none;")
-        dlay.addWidget(dtext, 1)
-        del_btn = QPushButton("УДАЛИТЬ ЛАУНЧЕР")
-        del_btn.setStyleSheet(
-            f"background: {config.ACCENT}; color: white; font-weight: 700;"
-            f"border: none; border-radius: 8px; padding: 8px 16px;"
-            f"letter-spacing: 1px; font-size: 11px;")
-        del_btn.clicked.connect(self._confirm_delete)
-        dlay.addWidget(del_btn)
-        lay.addWidget(danger)
+        # --- пути установки и опасная зона ---
+        lay.addWidget(PathsInfo())
+        lay.addSpacing(12)
+        lay.addWidget(DangerZone())
 
-        lay.addStretch(1)
+        # ВАЖНО: без этой строки содержимое скролла невидимо
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
 
@@ -231,28 +216,3 @@ class SettingsPage(QWidget):
                                                 or str(Path.home()))
         if path:
             self.game_edit.setText(path)
-
-    # --- удаление -----------------------------------------------------------
-    def _confirm_delete(self) -> None:
-        ret = QMessageBox.warning(
-            self, "Удаление лаунчера",
-            "Точно удалить Rob World с этого компьютера?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-        if ret != QMessageBox.StandardButton.Yes:
-            return
-        target = install_dir()
-        here = exe_dir()
-        script = here / "_uninstall.bat"
-        cmd = (f"@echo off\r\n"
-               f"timeout /t 2 /nobreak >nul\r\n"
-               f"rmdir /s /q \"{target}\"\r\n"
-               f"del \"{script}\"\r\n")
-        try:
-            script.write_text(cmd, encoding="cp866")
-            subprocess.Popen(["cmd", "/c", str(script)], cwd=str(here),
-                             creationflags=subprocess.CREATE_NO_WINDOW)
-        except OSError:
-            pass
-        self.settings.set_install_dir("")
-        from PyQt6.QtWidgets import QApplication
-        QApplication.instance().quit()

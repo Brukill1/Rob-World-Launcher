@@ -4,42 +4,11 @@ from __future__ import annotations
 import json
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QPixmap
-from PyQt6.QtWidgets import (QLabel, QScrollArea, QVBoxLayout, QWidget,
-                             QFrame, QSizePolicy)
+from PyQt6.QtWidgets import (QLabel, QScrollArea, QVBoxLayout, QWidget)
 
 from robworld import config
 from robworld.core.paths import resource_path
-
-
-class NewsCard(QFrame):
-    def __init__(self, title: str, body: str, image_file: str | None, parent=None) -> None:
-        super().__init__(parent)
-        self.setObjectName("Card")
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 16, 16, 16)
-        lay.setSpacing(10)
-
-        t = QLabel(title)
-        t.setStyleSheet(f"color: {config.TEXT}; font-size: 16px; font-weight: 700;")
-        t.setWordWrap(True)
-        lay.addWidget(t)
-
-        if image_file:
-            path = resource_path(f"news/{image_file}")
-            if path.exists():
-                pic = QLabel()
-                pix = QPixmap(str(path))
-                if not pix.isNull():
-                    pic.setPixmap(pix.scaledToWidth(560,
-                                  Qt.TransformationMode.SmoothTransformation))
-                    pic.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-                    lay.addWidget(pic)
-
-        b = QLabel(body)
-        b.setStyleSheet(f"color: {config.TEXT_DIM}; font-size: 13px;")
-        b.setWordWrap(True)
-        lay.addWidget(b)
+from robworld.launcher.widgets.news_card import NewsCard
 
 
 class NewsPage(QWidget):
@@ -78,6 +47,7 @@ class NewsPage(QWidget):
             items = [{"title": "Сервер открыт",
                       "body": "Добро пожаловать на Rob World! Пока новостей нет — "
                               "заполни resources/news/news.json."}]
+
         for item in items:
             card = NewsCard(item.get("title", ""), item.get("body", ""),
                             item.get("image"))

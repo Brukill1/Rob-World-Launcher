@@ -9,9 +9,11 @@ a = Analysis(
     ['src/robworld/__main__.py'],
     pathex=[],
     binaries=[],
-    datas=[
-        ('src/robworld/resources', 'robworld/resources'),
+    datas = [
+        ('src/robworld/resources/backgrounds', 'robworld/resources/backgrounds'),
+        ('src/robworld/resources/news', 'robworld/resources/news'),
     ],
+
     hiddenimports=[],
     hookspath=[],
     hooks_runtime_hooks=[],

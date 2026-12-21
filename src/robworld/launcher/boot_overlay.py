@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, Qt
 from PyQt6.QtGui import QColor, QPainter, QPixmap
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (QGraphicsOpacityEffect, QHBoxLayout, QLabel,
+                             QProgressBar, QVBoxLayout, QWidget)
 
 from robworld import config
 from robworld.core.paths import resource_path
@@ -58,7 +59,9 @@ class BootOverlay(QWidget):
 
     def finish(self) -> None:
         self.set_progress(100, "готово")
-        self._anim = QPropertyAnimation(self, b"windowOpacity")
+        effect = QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(effect)
+        self._anim = QPropertyAnimation(effect, b"opacity", self)
         self._anim.setDuration(400)
         self._anim.setStartValue(1.0)
         self._anim.setEndValue(0.0)
